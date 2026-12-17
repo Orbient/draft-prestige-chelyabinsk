@@ -1,0 +1,1 @@
+function e(){if(typeof window>`u`)return!1;let e=navigator;if(matchMedia(`(prefers-reduced-motion: reduce)`).matches||e.connection?.saveData||typeof e.deviceMemory==`number`&&e.deviceMemory<=2)return!1;try{let e=document.createElement(`canvas`).getContext(`webgl2`);return e?(e.getExtension(`WEBGL_lose_context`)?.loseContext(),!0):!1}catch{return!1}}export{e as can3d};

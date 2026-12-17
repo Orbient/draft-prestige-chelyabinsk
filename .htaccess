@@ -1,0 +1,91 @@
+# Престиж: Apache-хостинг в РФ. Редиректы на одно зеркало, страница 404, сжатие, кэш, заголовки безопасности.
+# Все модули в <IfModule>: если модуля нет, правило молча пропускается.
+Options -Indexes
+ErrorDocument 404 /404.html
+DirectoryIndex index.html index.php
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Скрытые файлы (.git, .env, .htpasswd и т. п.) не отдаём; .well-known (проверки домена, SSL) — можно.
+  RewriteRule "(^|/)\.(?!well-known/)" - [F,L]
+
+  # Канонический хост — без www. Каждый редирект ниже сразу ведёт на итоговый адрес https://хост/путь/,
+  # чтобы старые ссылки (http, www, без слеша — из ВК, 2ГИС, Яндекс Бизнеса) проходили одной ступенью 301, а не двумя.
+  RewriteCond %{HTTP_HOST} ^(?:www\.)?(.+)$ [NC]
+  RewriteRule ^ - [E=CANON:%1]
+
+  # 1. /index.html → / (и в подпапках)
+  RewriteCond %{THE_REQUEST} \s/+(.*/)?index\.html[\s?] [NC]
+  RewriteRule ^ https://%{ENV:CANON}/%1 [R=301,L,NE]
+
+  # 2. Один адрес у страницы: каталог без слеша → со слешем (сразу на https и без www)
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteCond %{REQUEST_URI} !/$
+  RewriteRule ^(.*)$ https://%{ENV:CANON}/$1/ [R=301,L]
+
+  # 3. www → без www, сразу на https
+  RewriteCond %{HTTP_HOST} ^www\. [NC]
+  RewriteRule ^ https://%{ENV:CANON}%{REQUEST_URI} [R=301,L,NE]
+
+  # 4. http → https. На Timeweb SSL снимает прокси, поэтому смотрим и X-Forwarded-Proto.
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L,NE]
+</IfModule>
+
+<IfModule mod_brotli.c>
+  AddOutputFilterByType BROTLI_COMPRESS text/html text/css text/plain text/xml application/javascript application/json application/xml application/manifest+json image/svg+xml
+</IfModule>
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/plain text/xml application/javascript application/json application/xml application/manifest+json image/svg+xml
+</IfModule>
+
+<IfModule mod_mime.c>
+  AddType font/woff2 .woff2
+  AddType image/avif .avif
+  AddType application/manifest+json .webmanifest
+</IfModule>
+
+<IfModule mod_headers.c>
+  # Файлы в /_astro/ имеют хэш в имени и не меняются: кэш на год.
+  <If "%{REQUEST_URI} =~ m#^/_astro/#">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </If>
+  # Страницы всегда проверяются заново (быстро: 304), чтобы правки были видны сразу.
+  <FilesMatch "\.(html|xml|txt)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+  # Шрифты в /fonts/ без хэша в имени, но меняются редко — на 30 дней.
+  <FilesMatch "\.woff2$">
+    Header setIfEmpty Cache-Control "public, max-age=2592000"
+  </FilesMatch>
+  # Остальное (фавиконки, OG-картинки, манифест) — на неделю.
+  <FilesMatch "\.(ico|svg|png|jpe?g|webp|avif|webmanifest)$">
+    Header setIfEmpty Cache-Control "public, max-age=604800"
+  </FilesMatch>
+  # Приём заявок — не для поисковиков; версия PHP наружу не показывается.
+  <If "%{REQUEST_URI} =~ m#^/api/#">
+    Header always set X-Robots-Tag "noindex, nofollow"
+  </If>
+  Header always unset X-Powered-By
+  Header unset X-Powered-By
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+  # HSTS включить, когда https проверен на всех адресах боевого домена (README, «Выкладка»). Пока домена нет,
+  # поэтому строка закомментирована сознательно. Порядок: сначала max-age=300 на сутки, проверить http/www/без слеша
+  # (curl -sIL), затем 31536000. Без includeSubDomains: поддомены клиента не проверены. Снять потом сложно: браузеры помнят год.
+  # Header always set Strict-Transport-Security "max-age=300"
+  # Header always set Strict-Transport-Security "max-age=31536000"
+
+  # CSP. Действует безопасный минимум — он не ограничивает скрипты, стили, картинки и Метрику:
+  # без <object>/<embed>, <base> только свой, формы только на свой сайт, встраивать сайт в чужие фреймы нельзя.
+  Header always set Content-Security-Policy "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+  # Полная политика — пока только отчётом (Report-Only): браузер пишет нарушения в консоль и ничего не блокирует.
+  # Учтено: свои скрипты и встроенный скрипт темы ('unsafe-inline'), встроенные стили (style="--p" у ползунка), Яндекс Метрика
+  # (mc.yandex.ru/.com, yastatic.net), карта Яндекса по кнопке на /kontakty/ (frame-src yandex.ru).
+  # После недели без нарушений в консоли на боевом домене — переименовать в Content-Security-Policy.
+  Header always set Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'unsafe-inline' https://mc.yandex.ru https://mc.yandex.com https://yastatic.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://mc.yandex.ru https://mc.yandex.com; font-src 'self'; connect-src 'self' https://mc.yandex.ru https://mc.yandex.com; frame-src https://yandex.ru https://mc.yandex.ru https://mc.yandex.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+</IfModule>
